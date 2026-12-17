@@ -24,7 +24,10 @@
 .DS_Store
 *.pem
 !public/pubkey.pem
-content
+content/*
+!content/journal/
+content/journal/*
+!content/journal/2026-12-18-niri-scrollable-compositor.md
 
 # debug
 npm-debug.log*

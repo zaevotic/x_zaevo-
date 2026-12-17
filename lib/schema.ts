@@ -34,3 +34,11 @@ export const journalEchoes = sqliteTable("journal_echoes", {
   reaction: text("reaction"),
   createdAt: text("created_at").notNull(),
 });
+
+/** Journal upvotes – one toggleable upvote per signed-in user per post. */
+export const journalReactions = sqliteTable("journal_reactions", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  postSlug: text("post_slug").notNull(),
+  userId: text("user_id").notNull(),
+  createdAt: text("created_at").notNull(),
+});

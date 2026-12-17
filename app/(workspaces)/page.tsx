@@ -22,7 +22,7 @@ const TECH_STACK = [
   { category: "BACKEND / DATA", skills: ["POSTGRESQL", "SQLITE", "SQL"] },
   {
     category: "ENVIRONMENT",
-    skills: ["ARCH LINUX", "HYPRLAND", "NIRI", "NEOVIM", "ZSH", "KITTY"],
+    skills: ["ARCH LINUX", "HYPRLAND", "NIRI", "NEOVIM", "ZSH", "GHOSTTY"],
   },
   {
     category: "LEARNING",

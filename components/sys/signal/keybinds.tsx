@@ -6,7 +6,7 @@ export default function KeybindsPanel() {
     { keys: "Super + H/J/K/L", action: "focus window" },
     { keys: "Super + Shift + H/L", action: "move column" },
     { keys: "Super + N", action: "open launcher" },
-    { keys: "Super + Return", action: "spawn kitty" },
+    { keys: "Super + Return", action: "spawn ghostty" },
     { keys: "Super + Q", action: "close window" },
     { keys: "Super + Space", action: "toggle panel" },
   ];

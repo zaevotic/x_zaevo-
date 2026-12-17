@@ -52,7 +52,7 @@ const FASTFETCH_ROWS = [
   { k: "Uptime", v: "0 mins, 0 secs" },
   { k: "Shell", v: "zsh " },
   { k: "WM", v: "niri (Wayland)" },
-  { k: "Terminal", v: "kitty" },
+  { k: "Terminal", v: "ghostty" },
   { k: "CPU", v: "Intel(R) Core(TM) i7-14650HX (16+8) @ 5.20 GHz" },
   { k: "GPU", v: "NVIDIA GeForce RTX 4060 Max-Q / Mobile [Discrete]" },
   { k: "Memory", v: "16 GB DDR5 @ 5600 MT/s (2x8 GB SODIMM)" },
@@ -304,7 +304,7 @@ export default function TermPage() {
         delay={0.08}
       >
         <MatrixCanvas />
-        <PanelHead meta="zaevo@OMEN-erde · kitty.sh">
+        <PanelHead meta="zaevo@OMEN-erde · ghostty.sh">
           <Dagger /> ~/{" "}
           <b style={{ color: "var(--text)", letterSpacing: "1px" }}>
             TERMINAL

@@ -1,9 +1,9 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
-import { useUser, SignInButton } from "@clerk/nextjs";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { useAuth, useUser, SignInButton } from "@clerk/nextjs";
 import { Dagger } from "@/components/ui/Panel";
-import { Send, CornerDownLeft } from "lucide-react";
+import { ArrowUp, Send, CornerDownLeft, Trash2 } from "lucide-react";
 
 interface Echo {
   id: number;
@@ -13,18 +13,13 @@ interface Echo {
   provider: string;
   imageUrl?: string | null;
   content: string;
-  reaction?: string | null;
   createdAt: string;
 }
 
 interface EchoesResponse {
   echoes: Echo[];
-  reactions: {
-    ACK: number;
-    LGTM: number;
-    EXEC: number;
-    BUG: number;
-  };
+  upvotes: number;
+  hasUpvoted: boolean;
   total: number;
 }
 
@@ -32,63 +27,100 @@ interface Props {
   postSlug: string;
 }
 
-const REACTIONS = [
-  { key: "ACK", label: "+1 ACK" },
-  { key: "LGTM", label: "🔥 LGTM" },
-  { key: "EXEC", label: "⚡ EXEC" },
-  { key: "BUG", label: "💀 BUG" },
-] as const;
-
 export default function JournalEchoes({ postSlug }: Props) {
   const { user, isLoaded, isSignedIn } = useUser();
+  const { getToken } = useAuth();
   const [echoes, setEchoes] = useState<Echo[]>([]);
-  const [reactions, setReactions] = useState<Record<string, number>>({
-    ACK: 0,
-    LGTM: 0,
-    EXEC: 0,
-    BUG: 0,
-  });
+  const [upvotes, setUpvotes] = useState(0);
+  const [hasUpvoted, setHasUpvoted] = useState(false);
+  const [togglingUpvote, setTogglingUpvote] = useState(false);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState("");
-  const [selectedReaction, setSelectedReaction] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
+  const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isAdmin =
+    (user?.publicMetadata as { role?: string } | undefined)?.role === "admin";
+
+  const showStatus = useCallback((msg: string | null, durationMs = 3000) => {
+    if (statusTimerRef.current) {
+      clearTimeout(statusTimerRef.current);
+      statusTimerRef.current = null;
+    }
+    setStatusMessage(msg);
+    if (msg && durationMs > 0) {
+      statusTimerRef.current = setTimeout(() => {
+        setStatusMessage(null);
+        statusTimerRef.current = null;
+      }, durationMs);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (statusTimerRef.current) {
+        clearTimeout(statusTimerRef.current);
+      }
+    };
+  }, []);
+
+  const authedFetch = useCallback(
+    async (url: string, init?: RequestInit) => {
+      const makeHeaders = (token: string | null) => {
+        const headers = new Headers(init?.headers);
+        if (token) {
+          headers.set("Authorization", `Bearer ${token}`);
+        }
+        return headers;
+      };
+
+      let token = isSignedIn ? await getToken() : null;
+      let res = await fetch(url, { ...init, headers: makeHeaders(token) });
+      if (res.status === 401 && isSignedIn) {
+        token = await getToken({ skipCache: true });
+        res = await fetch(url, { ...init, headers: makeHeaders(token) });
+      }
+      return res;
+    },
+    [isSignedIn, getToken],
+  );
 
   const fetchEchoes = useCallback(async () => {
     if (!postSlug) return;
     try {
-      const res = await fetch(
+      const res = await authedFetch(
         `/api/usr/journal/echoes?slug=${encodeURIComponent(postSlug)}`,
+        { cache: "no-store" },
       );
       if (res.ok) {
         const data: EchoesResponse = await res.json();
         setEchoes(data.echoes || []);
-        setReactions(
-          data.reactions || { ACK: 0, LGTM: 0, EXEC: 0, BUG: 0 },
-        );
+        setUpvotes(typeof data.upvotes === "number" ? data.upvotes : 0);
+        setHasUpvoted(Boolean(data.hasUpvoted));
       }
     } catch (err) {
       console.error("Failed to fetch echoes", err);
     } finally {
       setLoading(false);
     }
-  }, [postSlug]);
+  }, [postSlug, authedFetch]);
 
   useEffect(() => {
     let ignore = false;
 
     async function load() {
-      if (!postSlug) return;
+      if (!postSlug || !isLoaded) return;
       try {
-        const res = await fetch(
+        const res = await authedFetch(
           `/api/usr/journal/echoes?slug=${encodeURIComponent(postSlug)}`,
+          { cache: "no-store" },
         );
         if (!ignore && res.ok) {
           const data: EchoesResponse = await res.json();
           setEchoes(data.echoes || []);
-          setReactions(
-            data.reactions || { ACK: 0, LGTM: 0, EXEC: 0, BUG: 0 },
-          );
+          setUpvotes(typeof data.upvotes === "number" ? data.upvotes : 0);
+          setHasUpvoted(Boolean(data.hasUpvoted));
         }
       } catch (err) {
         if (!ignore) {
@@ -106,29 +138,73 @@ export default function JournalEchoes({ postSlug }: Props) {
     return () => {
       ignore = true;
     };
-  }, [postSlug]);
+  }, [postSlug, isLoaded, authedFetch]);
+
+  const handleToggleUpvote = async () => {
+    if (!isLoaded || !isSignedIn || togglingUpvote) return;
+
+    const prevUpvoted = hasUpvoted;
+    const prevCount = upvotes;
+    const nextUpvoted = !prevUpvoted;
+    const nextCount = Math.max(0, prevCount + (nextUpvoted ? 1 : -1));
+
+    setHasUpvoted(nextUpvoted);
+    setUpvotes(nextCount);
+    setTogglingUpvote(true);
+    showStatus(null);
+
+    try {
+      const res = await authedFetch("/api/usr/journal/echoes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "toggle-upvote", postSlug }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (typeof data.upvotes === "number") {
+          setUpvotes(data.upvotes);
+        }
+        if (typeof data.hasUpvoted === "boolean") {
+          setHasUpvoted(data.hasUpvoted);
+        }
+      } else {
+        setHasUpvoted(prevUpvoted);
+        setUpvotes(prevCount);
+        const errMsg = data?.error || `ack failed (${res.status})`;
+        console.error("Failed to toggle upvote:", errMsg, data);
+        showStatus(`ERR: ${errMsg}`, 4000);
+      }
+    } catch (err) {
+      setHasUpvoted(prevUpvoted);
+      setUpvotes(prevCount);
+      console.error("Failed to toggle upvote:", err);
+      showStatus("ERR: network error while toggling ack", 4000);
+    } finally {
+      setTogglingUpvote(false);
+    }
+  };
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!isSignedIn || submitting) return;
 
     const trimmed = message.trim();
-    if (!trimmed && !selectedReaction) {
-      setStatusMessage("ERR: enter a message or select a reaction");
+    if (!trimmed) {
+      showStatus("ERR: enter a message to transmit", 3000);
       return;
     }
 
     setSubmitting(true);
-    setStatusMessage(null);
+    showStatus(null);
 
     try {
-      const res = await fetch("/api/usr/journal/echoes", {
+      const res = await authedFetch("/api/usr/journal/echoes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           postSlug,
           content: trimmed,
-          reaction: selectedReaction,
         }),
       });
 
@@ -138,39 +214,44 @@ export default function JournalEchoes({ postSlug }: Props) {
       }
 
       setMessage("");
-      setSelectedReaction(null);
-      setStatusMessage("OK: echo transmitted to node");
-      setTimeout(() => setStatusMessage(null), 3000);
+      showStatus("OK: echo transmitted to node", 3000);
       await fetchEchoes();
     } catch (err: unknown) {
-      setStatusMessage(`ERR: ${err instanceof Error ? err.message : "transmit failed"}`);
+      showStatus(
+        `ERR: ${err instanceof Error ? err.message : "transmit failed"}`,
+        4000,
+      );
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleQuickReaction = async (rKey: string) => {
-    if (!isSignedIn) return;
-    setSubmitting(true);
+  const handleDeleteEcho = async (echoId: number) => {
+    if (!isSignedIn || deletingId !== null) return;
+
+    setDeletingId(echoId);
+    showStatus(null);
+
     try {
-      const res = await fetch("/api/usr/journal/echoes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          postSlug,
-          content: `[${rKey}]`,
-          reaction: rKey,
-        }),
-      });
+      const res = await authedFetch(
+        `/api/usr/journal/echoes?id=${echoId}`,
+        { method: "DELETE" },
+      );
+
       if (res.ok) {
-        setStatusMessage(`OK: [${rKey}] logged`);
-        setTimeout(() => setStatusMessage(null), 2500);
-        await fetchEchoes();
+        setEchoes((prev) => prev.filter((e) => e.id !== echoId));
+        showStatus("OK: echo deleted", 2500);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        const errMsg = errData?.error || `delete failed (${res.status})`;
+        console.error("Failed to delete echo:", errMsg, errData);
+        showStatus(`ERR: ${errMsg}`, 4000);
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      console.error("Failed to delete echo:", err);
+      showStatus("ERR: network error while deleting echo", 4000);
     } finally {
-      setSubmitting(false);
+      setDeletingId(null);
     }
   };
 
@@ -200,6 +281,37 @@ export default function JournalEchoes({ postSlug }: Props) {
     }
   };
 
+  const upvoteButton = (
+    <button
+      type="button"
+      onClick={isLoaded && isSignedIn ? handleToggleUpvote : undefined}
+      disabled={!isLoaded || (isSignedIn && togglingUpvote)}
+      aria-pressed={hasUpvoted}
+      aria-label="Toggle upvote"
+      className={`px-[8px] py-[2px] border text-[10px] tracking-[0.6px] uppercase cursor-pointer transition-colors flex items-center gap-[5px] select-none hover:border-[var(--red-dim)] hover:text-[var(--text)] ${
+        !isLoaded ? "opacity-60" : ""
+      }`}
+      style={
+        hasUpvoted
+          ? {
+              borderColor: "var(--red)",
+              background: "var(--red-mute)",
+              color: "var(--red-ember)",
+            }
+          : {
+              borderColor: "var(--border2)",
+              background: "var(--bg1)",
+              color: "var(--text2)",
+            }
+      }
+    >
+      <ArrowUp size={11} strokeWidth={2.2} />
+      <span>ack</span>
+      <span style={{ color: hasUpvoted ? "var(--red)" : "var(--text3)" }}>·</span>
+      <span className="tabular-nums font-bold">{upvotes}</span>
+    </button>
+  );
+
   return (
     <div
       className="mt-[40px] pt-[24px] border-t flex flex-col gap-[16px]"
@@ -227,133 +339,97 @@ export default function JournalEchoes({ postSlug }: Props) {
             echoes.log
           </span>
         </div>
-        <div className="text-[10px]" style={{ color: "var(--text3)" }}>
-          {loading ? "syncing…" : `${echoes.length} transmits`}
+        <div className="flex items-center gap-[10px] flex-wrap">
+          {statusMessage && (
+            <span
+              className="text-[10px] tracking-[0.4px]"
+              style={{
+                color: statusMessage.startsWith("ERR")
+                  ? "var(--red-ember)"
+                  : "var(--amber)",
+              }}
+            >
+              {statusMessage}
+            </span>
+          )}
+          <div className="text-[10px]" style={{ color: "var(--text3)" }}>
+            {loading ? "syncing…" : `${echoes.length} transmits`}
+          </div>
+          {!isLoaded || isSignedIn ? (
+            upvoteButton
+          ) : (
+            <SignInButton
+              mode="modal"
+              fallbackRedirectUrl={`/journal?entry=${postSlug}`}
+            >
+              {upvoteButton}
+            </SignInButton>
+          )}
         </div>
       </div>
 
-      {/* Quick Reaction Pills */}
-      <div
-        className="flex items-center gap-[6px] flex-wrap p-[10px] border"
-        style={{
-          background: "var(--bg1)",
-          borderColor: "var(--border2)",
-        }}
-      >
-        <span
-          className="text-[10px] tracking-[1px] uppercase mr-[4px]"
-          style={{ color: "var(--text3)" }}
-        >
-          REACTIONS:
-        </span>
-        {REACTIONS.map(({ key, label }) => {
-          const count = reactions[key] || 0;
-          const isSelected = selectedReaction === key;
-          return (
-            <button
-              key={key}
-              type="button"
-              disabled={submitting}
-              onClick={() => {
-                if (!isSignedIn) return;
-                setSelectedReaction(isSelected ? null : key);
-              }}
-              onDoubleClick={() => {
-                if (isSignedIn) handleQuickReaction(key);
-              }}
-              title={
-                isSignedIn
-                  ? "Click to attach to message, double-click to instant-log"
-                  : "Sign in to react"
-              }
-              className="text-[10px] px-[8px] py-[3px] border transition-colors cursor-pointer flex items-center gap-[6px] select-none"
-              style={{
-                borderColor: isSelected ? "var(--red)" : "var(--border)",
-                background: isSelected ? "var(--red-mute)" : "var(--bg)",
-                color: isSelected ? "var(--red-ember)" : "var(--text2)",
-              }}
-            >
-              <span>{label}</span>
-              <span
-                style={{
-                  color: isSelected ? "var(--red)" : "var(--text3)",
-                  fontWeight: count > 0 ? "bold" : "normal",
-                }}
-              >
-                {count}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-
       {/* Terminal Stream of Echoes */}
-      <div
-        className="border flex flex-col max-h-[300px] overflow-auto"
-        style={{
-          background: "var(--bg)",
-          borderColor: "var(--border2)",
-        }}
-      >
-        {loading ? (
-          <div
-            className="p-[14px] text-[11px]"
-            style={{ color: "var(--text3)" }}
-          >
-            {"// reading echoes from node buffer…"}
-          </div>
-        ) : echoes.length === 0 ? (
-          <div
-            className="p-[14px] text-[11px]"
-            style={{ color: "var(--text3)" }}
-          >
-            {"// 0 echoes recorded. authenticate and transmit an echo."}
-          </div>
-        ) : (
+      {echoes.length > 0 && (
+        <div
+          className="border flex flex-col max-h-[300px] overflow-auto"
+          style={{
+            background: "var(--bg)",
+            borderColor: "var(--border2)",
+          }}
+        >
           <div className="flex flex-col divide-y divide-[var(--border2)]">
-            {echoes.map((echo) => (
-              <div
-                key={echo.id}
-                className="px-[12px] py-[8px] text-[11px] leading-[1.6] flex flex-col sm:flex-row sm:items-baseline gap-[6px] hover:bg-[var(--bg1)] transition-colors"
-              >
-                <div className="flex items-center gap-[6px] shrink-0">
-                  <span
-                    className="text-[9px]"
-                    style={{ color: "var(--text3)" }}
-                  >
-                    [{formatTimestamp(echo.createdAt)}]
-                  </span>
-                  <span
-                    className="font-bold"
-                    style={{ color: "var(--red)" }}
-                  >
-                    {echo.username}
-                  </span>
-                  <span style={{ color: "var(--text3)" }}>
-                    @{echo.provider}:~$
-                  </span>
-                </div>
+            {echoes.map((echo) => {
+              const canDelete = Boolean(
+                isSignedIn && user && (echo.userId === user.id || isAdmin),
+              );
+              return (
+                <div
+                  key={echo.id}
+                  className="px-[12px] py-[8px] text-[11px] leading-[1.6] flex items-start sm:items-center gap-[6px] hover:bg-[var(--bg1)] transition-colors"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-baseline gap-[6px] flex-1 min-w-0">
+                    <div className="flex items-center gap-[6px] shrink-0">
+                      <span
+                        className="text-[9px]"
+                        style={{ color: "var(--text3)" }}
+                      >
+                        [{formatTimestamp(echo.createdAt)}]
+                      </span>
+                      <span
+                        className="font-bold"
+                        style={{ color: "var(--red)" }}
+                      >
+                        {echo.username}
+                      </span>
+                      <span style={{ color: "var(--text3)" }}>
+                        @{echo.provider}:~$
+                      </span>
+                    </div>
 
-                <div className="flex items-center gap-[6px] flex-wrap break-all flex-1">
-                  {echo.reaction && (
-                    <span
-                      className="text-[9px] px-[5px] py-[0px] border tracking-[0.5px] uppercase font-bold"
-                      style={{
-                        borderColor: "var(--red)",
-                        color: "var(--red-ember)",
-                        background: "var(--red-mute)",
-                      }}
+                    <div className="flex items-center gap-[6px] flex-wrap break-all flex-1">
+                      <span style={{ color: "var(--text)" }}>
+                        {echo.content}
+                      </span>
+                    </div>
+                  </div>
+
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteEcho(echo.id)}
+                      disabled={deletingId === echo.id}
+                      aria-label="Delete echo"
+                      className="ml-auto shrink-0 p-[3px] border border-transparent text-[var(--text3)] hover:text-[var(--red-ember)] hover:border-[var(--red-dim)] transition-colors cursor-pointer disabled:opacity-40"
                     >
-                      {echo.reaction}
-                    </span>
+                      <Trash2 size={11} />
+                    </button>
                   )}
-                  <span style={{ color: "var(--text)" }}>{echo.content}</span>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* Interactive Input or Auth CTA */}
       <div
@@ -376,18 +452,6 @@ export default function JournalEchoes({ postSlug }: Props) {
               >
                 {username}@{provider}:~$
               </span>
-              {selectedReaction && (
-                <span
-                  className="text-[9px] px-[5px] py-[1px] border"
-                  style={{
-                    borderColor: "var(--red)",
-                    color: "var(--red-ember)",
-                    background: "var(--red-mute)",
-                  }}
-                >
-                  [{selectedReaction}]
-                </span>
-              )}
               <input
                 type="text"
                 value={message}
@@ -420,18 +484,6 @@ export default function JournalEchoes({ postSlug }: Props) {
                 )}
               </button>
             </div>
-            {statusMessage && (
-              <div
-                className="text-[10px] tracking-[0.5px]"
-                style={{
-                  color: statusMessage.startsWith("ERR")
-                    ? "var(--red)"
-                    : "var(--amber)",
-                }}
-              >
-                {statusMessage}
-              </div>
-            )}
           </form>
         ) : (
           <div className="flex items-center justify-between flex-wrap gap-[8px]">

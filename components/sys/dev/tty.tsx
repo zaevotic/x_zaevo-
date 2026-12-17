@@ -173,16 +173,15 @@ function generateWordStream(
   vocab: VocabType,
   usePunctuation: boolean,
   useNumbers: boolean,
-  seedOffset = 0,
 ): string {
   const pool = vocab === "unix" ? UNIX_WORDS : ENGLISH_WORDS;
   const result: string[] = [];
   let capitalizeNext = usePunctuation;
 
   for (let i = 0; i < count; i++) {
-    const r1 = seedOffset === -1 ? ((i * 37 + 13) % 100) / 100 : Math.random();
-    const r2 = seedOffset === -1 ? ((i * 53 + 29) % 100) / 100 : Math.random();
-    const r3 = seedOffset === -1 ? ((i * 71 + 41) % 100) / 100 : Math.random();
+    const r1 = Math.random();
+    const r2 = Math.random();
+    const r3 = Math.random();
 
     if (useNumbers && r1 < 0.12) {
       const num = Math.floor(r2 * 900) + 10;
@@ -312,35 +311,136 @@ function formatKeyLabel(ch: string | undefined): string {
   return ch;
 }
 
+const MAX_EXTRA_CHARS = 12;
+
+function countCorrectCharsWordAligned(
+  typedStr: string,
+  targetStr: string,
+): number {
+  if (!typedStr || !targetStr) return 0;
+  const typedWords = typedStr.split(" ");
+  const targetWords = targetStr.split(" ");
+  const activeIdx = typedWords.length - 1;
+  const limit = Math.min(typedWords.length, targetWords.length);
+
+  let ok = 0;
+  for (let i = 0; i < limit; i++) {
+    const tw = typedWords[i];
+    const gw = targetWords[i];
+    if (i < activeIdx) {
+      if (tw === gw) {
+        ok += gw.length + 1;
+      } else {
+        for (let j = 0; j < Math.min(tw.length, gw.length); j++) {
+          if (tw[j] === gw[j]) ok++;
+        }
+      }
+    } else {
+      for (let j = 0; j < Math.min(tw.length, gw.length); j++) {
+        if (tw[j] === gw[j]) ok++;
+      }
+    }
+  }
+  return ok;
+}
+
 // ── Memoized Word Token (prevents re-rendering untouched words on keypress) ──
 
 interface WordTokenProps {
-  wordWithSpace: string;
-  startIndex: number;
-  typedSlice: string;
-  cursorOffset: number; // -1 if cursor is not inside this word token
-  isFullyUntyped: boolean;
+  word: string;
+  hasTrailingSpace: boolean;
+  typedWord: string;
+  status: "untyped" | "active" | "committed";
   cursorRef?: React.RefObject<HTMLSpanElement | null>;
 }
 
 const WordToken = memo(function WordToken({
-  wordWithSpace,
-  typedSlice,
-  cursorOffset,
-  isFullyUntyped,
+  word,
+  hasTrailingSpace,
+  typedWord,
+  status,
   cursorRef,
 }: WordTokenProps) {
-  if (isFullyUntyped && cursorOffset === -1) {
-    return <span style={{ color: "var(--text3)" }}>{wordWithSpace}</span>;
+  if (status === "untyped") {
+    return (
+      <span style={{ color: "var(--text3)" }}>
+        {word}
+        {hasTrailingSpace ? " " : ""}
+      </span>
+    );
   }
+
+  if (status === "committed") {
+    if (typedWord === word) {
+      return (
+        <span style={{ color: "var(--text)" }}>
+          {word}
+          {hasTrailingSpace ? " " : ""}
+        </span>
+      );
+    }
+
+    const extraChars = typedWord.slice(word.length);
+
+    return (
+      <span>
+        <span style={{ borderBottom: "1px solid var(--red)" }}>
+          {word.split("").map((char, idx) => {
+            const isTyped = idx < typedWord.length;
+            const isMatch = isTyped && typedWord[idx] === char;
+            if (isMatch) {
+              return (
+                <span key={idx} style={{ color: "var(--text)" }}>
+                  {char}
+                </span>
+              );
+            }
+            if (isTyped) {
+              return (
+                <span
+                  key={idx}
+                  style={{
+                    color: "var(--red-ember)",
+                    background: "var(--red-mute)",
+                  }}
+                >
+                  {char}
+                </span>
+              );
+            }
+            return (
+              <span key={idx} style={{ color: "var(--text3)" }}>
+                {char}
+              </span>
+            );
+          })}
+          {extraChars.split("").map((char, idx) => (
+            <span
+              key={`extra-${idx}`}
+              style={{
+                color: "var(--red-ember)",
+                background: "var(--red-mute)",
+              }}
+            >
+              {char}
+            </span>
+          ))}
+        </span>
+        {hasTrailingSpace ? " " : ""}
+      </span>
+    );
+  }
+
+  // status === "active"
+  const cursorOffset = typedWord.length;
+  const extraChars = typedWord.slice(word.length);
 
   return (
     <span>
-      {wordWithSpace.split("").map((char, idx) => {
+      {word.split("").map((char, idx) => {
         const isCurrent = idx === cursorOffset;
-        const isTyped = idx < typedSlice.length;
-        const typedChar = typedSlice[idx];
-        const isWrong = isTyped && typedChar !== char;
+        const isTyped = idx < typedWord.length;
+        const isWrong = isTyped && typedWord[idx] !== char;
 
         if (isCurrent) {
           return (
@@ -369,7 +469,7 @@ const WordToken = memo(function WordToken({
                 borderBottom: "1px solid var(--red)",
               }}
             >
-              {char === " " ? "·" : char}
+              {char}
             </span>
           );
         }
@@ -388,6 +488,33 @@ const WordToken = memo(function WordToken({
           </span>
         );
       })}
+      {extraChars.split("").map((char, idx) => (
+        <span
+          key={`extra-${idx}`}
+          style={{
+            color: "var(--red-ember)",
+            background: "var(--red-mute)",
+            borderBottom: "1px solid var(--red)",
+          }}
+        >
+          {char}
+        </span>
+      ))}
+      {cursorOffset >= word.length ? (
+        <span
+          ref={cursorRef}
+          className="animate-pulse"
+          style={{
+            background: "var(--red)",
+            color: "var(--bg)",
+            padding: "1px 0",
+          }}
+        >
+          {" "}
+        </span>
+      ) : hasTrailingSpace ? (
+        " "
+      ) : null}
     </span>
   );
 });
@@ -402,8 +529,6 @@ interface PendingLeaderboardAttempt {
   timestamp: number;
 }
 
-const INITIAL_TEXT = generateWordStream(45, "english", false, false, -1);
-
 export default function TypingTerminal() {
   // Mode configuration
   const [mode, setMode] = useState<TestMode>("time");
@@ -416,7 +541,7 @@ export default function TypingTerminal() {
   const [quoteIdx, setQuoteIdx] = useState(0);
 
   // Active test buffer & state
-  const [targetText, setTargetText] = useState<string>(INITIAL_TEXT);
+  const [targetText, setTargetText] = useState<string>("");
   const [quoteSource, setQuoteSource] = useState<string>("english · 30s timed");
   const [typed, setTyped] = useState("");
   const [startTime, setStartTime] = useState<number | null>(null);
@@ -428,6 +553,7 @@ export default function TypingTerminal() {
   const [wpmHistory, setWpmHistory] = useState<number[]>([]);
   const [bestWpm, setBestWpm] = useState(0);
   const [isFocused, setIsFocused] = useState(true);
+  const [testSession, setTestSession] = useState(0);
   const { isLoaded: authLoaded, isSignedIn, user } = useUser();
   const [topRanks, setTopRanks] = useState<LeaderboardEntry[]>([]);
   const [rankFeedback, setRankFeedback] = useState<{
@@ -438,6 +564,7 @@ export default function TypingTerminal() {
   const [pendingAttempt, setPendingAttempt] = useState<PendingLeaderboardAttempt | null>(null);
 
   const hiddenInputRef = useRef<HTMLInputElement>(null);
+  const typingArenaRef = useRef<HTMLDivElement>(null);
   const activeCursorRef = useRef<HTMLSpanElement>(null);
   const wordsContainerRef = useRef<HTMLDivElement>(null);
   const lastCursorTopRef = useRef<number>(0);
@@ -445,13 +572,24 @@ export default function TypingTerminal() {
   const typedRef = useRef(typed);
   const targetTextRef = useRef(targetText);
   const startTimeRef = useRef(startTime);
+  const endTimeRef = useRef<number | null>(endTime);
   const totalKeystrokesRef = useRef(totalKeystrokes);
   const errorKeystrokesRef = useRef(errorKeystrokes);
+  const isComposingRef = useRef(false);
+  const lastPointerTypeRef = useRef<string>("");
+
+  useEffect(() => {
+    isComposingRef.current = false;
+    if (hiddenInputRef.current) {
+      hiddenInputRef.current.value = "";
+    }
+  }, [testSession]);
 
   useEffect(() => {
     typedRef.current = typed;
     targetTextRef.current = targetText;
     startTimeRef.current = startTime;
+    endTimeRef.current = endTime;
     totalKeystrokesRef.current = totalKeystrokes;
     errorKeystrokesRef.current = errorKeystrokes;
   });
@@ -459,22 +597,15 @@ export default function TypingTerminal() {
   const isFinished = endTime !== null;
   const isRunning = startTime !== null && endTime === null;
 
-  // Pre-compute word tokens with start/end character indices only when targetText changes
-  const wordTokens = useMemo(() => {
-    const rawWords = targetText.split(" ");
-    const tokens: { text: string; start: number; end: number }[] = [];
-    let cursor = 0;
-    for (let i = 0; i < rawWords.length; i++) {
-      const piece = i < rawWords.length - 1 ? rawWords[i] + " " : rawWords[i];
-      tokens.push({
-        text: piece,
-        start: cursor,
-        end: cursor + piece.length,
-      });
-      cursor += piece.length;
-    }
-    return tokens;
-  }, [targetText]);
+  // Pre-compute target and typed word arrays for word-aligned matching
+  const targetWords = useMemo(
+    () => (targetText ? targetText.split(" ") : []),
+    [targetText],
+  );
+  const typedWords = useMemo(() => typed.split(" "), [typed]);
+  const currentWordIndex = typedWords.length - 1;
+  const currentTypedWord = typedWords[currentWordIndex] ?? "";
+  const currentTargetWord = targetWords[currentWordIndex];
 
   // Pre-buffering API fetch queue for instant 0ms responses with live randomness
   const [prefetched, setPrefetched] = useState<{
@@ -615,6 +746,7 @@ export default function TypingTerminal() {
       setTyped("");
       setStartTime(null);
       setEndTime(null);
+      setTestSession((s) => s + 1);
       setNowMs(null);
       setTotalKeystrokes(0);
       setErrorKeystrokes(0);
@@ -631,8 +763,12 @@ export default function TypingTerminal() {
     [mode, timeLimit, wordLimit, vocab, usePunctuation, useNumbers, quoteTier, quoteIdx, prefetched, prefetchNext],
   );
 
-  // Prefetch background prompt once on initial client mount
+  // Generate initial random prompt and prefetch next prompt on client mount
   useEffect(() => {
+    const initTimer = setTimeout(() => {
+      setTargetText(generateWordStream(55, "english", false, false));
+    }, 0);
+
     const params = new URLSearchParams({
       mode: "time",
       vocab: "english",
@@ -654,6 +790,8 @@ export default function TypingTerminal() {
         }
       })
       .catch(() => {});
+
+    return () => clearTimeout(initTimer);
   }, []);
 
   // Scroll only when the active line's vertical offset actually changes
@@ -677,7 +815,7 @@ export default function TypingTerminal() {
     if (Math.abs(containerEl.scrollTop - desiredScroll) > 6) {
       containerEl.scrollTop = desiredScroll;
     }
-  }, [typed.length]);
+  }, [typed]);
 
   // Compute live elapsed seconds, remaining time, WPM, Raw WPM, Accuracy
   const rawElapsedSec =
@@ -693,13 +831,10 @@ export default function TypingTerminal() {
       ? Math.max(0, timeLimit - (startTime !== null ? rawElapsedSec : 0))
       : 0;
 
-  const correctChars = useMemo(() => {
-    let ok = 0;
-    for (let i = 0; i < typed.length; i++) {
-      if (typed[i] === targetText[i]) ok++;
-    }
-    return ok;
-  }, [typed, targetText]);
+  const correctChars = useMemo(
+    () => countCorrectCharsWordAligned(typed, targetText),
+    [typed, targetText],
+  );
 
   const netWpm =
     elapsedSec >= 0.4 ? Math.round(correctChars / 5 / (elapsedSec / 60)) : 0;
@@ -726,8 +861,14 @@ export default function TypingTerminal() {
     return Math.max(0, Math.min(100, Math.round(100 - (stdDev / mean) * 100)));
   }, [wpmHistory]);
 
-  const nextChar =
-    typed.length < targetText.length ? targetText[typed.length] : undefined;
+  const nextChar = !currentTargetWord
+    ? undefined
+    : currentTypedWord.length < currentTargetWord.length
+      ? currentTargetWord[currentTypedWord.length]
+      : currentWordIndex < targetWords.length - 1 ||
+          currentTypedWord !== currentTargetWord
+        ? " "
+        : undefined;
   const nextKeyCode = charToKeyCode(nextChar);
 
   // Sync target next key to ~/KEYBOARD only when nextKeyCode changes
@@ -878,13 +1019,12 @@ export default function TypingTerminal() {
       setNowMs(now);
 
       if (mode === "time" && (now - startTime) / 1000 >= timeLimit) {
-        setEndTime(startTime + timeLimit * 1000);
+        const finalEnd = startTime + timeLimit * 1000;
+        endTimeRef.current = finalEnd;
+        setEndTime(finalEnd);
         const curTyped = typedRef.current;
         const curTarget = targetTextRef.current;
-        let ok = 0;
-        for (let i = 0; i < curTyped.length; i++) {
-          if (curTyped[i] === curTarget[i]) ok++;
-        }
+        const ok = countCorrectCharsWordAligned(curTyped, curTarget);
         const finalWpm = Math.round(ok / 5 / (timeLimit / 60));
         setWpmHistory((prev) => [...prev.slice(-29), finalWpm]);
         setBestWpm((prev) => Math.max(prev, finalWpm));
@@ -897,10 +1037,7 @@ export default function TypingTerminal() {
       const sec = Math.max(0.5, (Date.now() - st) / 1000);
       const curTyped = typedRef.current;
       const curTarget = targetTextRef.current;
-      let ok = 0;
-      for (let i = 0; i < curTyped.length; i++) {
-        if (curTyped[i] === curTarget[i]) ok++;
-      }
+      const ok = countCorrectCharsWordAligned(curTyped, curTarget);
       const snapWpm = Math.round(ok / 5 / (sec / 60));
       const totKeys = totalKeystrokesRef.current;
       const errKeys = errorKeystrokesRef.current;
@@ -930,21 +1067,92 @@ export default function TypingTerminal() {
 
   const handleCharacterInput = useCallback(
     (char: string) => {
-      if (endTime !== null) return;
+      if (endTimeRef.current !== null) return;
       const curTyped = typedRef.current;
       const curTarget = targetTextRef.current;
-      if (curTyped.length >= curTarget.length) return;
+      if (!curTarget) return;
+
+      const tWords = curTarget.split(" ");
+      const uWords = curTyped.split(" ");
+      const wordIdx = uWords.length - 1;
+      const curTypedWord = uWords[wordIdx] ?? "";
+      const curTargetWord = tWords[wordIdx];
+      if (!curTargetWord) return;
 
       const now = Date.now();
       const effectiveStart = startTimeRef.current ?? now;
+
+      if (char === " ") {
+        if (curTypedWord.length === 0) return;
+
+        if (startTimeRef.current === null) {
+          startTimeRef.current = now;
+          setStartTime(now);
+          setNowMs(now);
+        }
+
+        const isCorrect = curTypedWord === curTargetWord;
+        setTotalKeystrokes((prev) => prev + 1);
+        if (!isCorrect) {
+          setErrorKeystrokes((prev) => prev + 1);
+          setStreak(0);
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(
+              new CustomEvent("ttype-state", {
+                detail: {
+                  pulseCode: "Space",
+                  isError: true,
+                  lastKey: "SPC",
+                },
+              }),
+            );
+          }
+        } else {
+          setStreak((prev) => prev + 1);
+        }
+
+        if (mode !== "time" && wordIdx === tWords.length - 1) {
+          endTimeRef.current = now;
+          setEndTime(now);
+          setNowMs(now);
+          const totalSec = Math.max(0.5, (now - effectiveStart) / 1000);
+          const finalOk = countCorrectCharsWordAligned(curTyped, curTarget);
+          const finalWpm = Math.round(finalOk / 5 / (totalSec / 60));
+          setWpmHistory((prev) => [...prev.slice(-29), finalWpm]);
+          setBestWpm((prev) => Math.max(prev, finalWpm));
+          return;
+        }
+
+        const nextTyped = `${curTyped} `;
+        typedRef.current = nextTyped;
+        setTyped(nextTyped);
+
+        if (mode === "time" && tWords.length - (wordIdx + 1) < 20) {
+          const moreWords = generateWordStream(
+            35,
+            vocab,
+            usePunctuation,
+            useNumbers,
+          );
+          const nextTarget = `${curTarget} ${moreWords}`;
+          targetTextRef.current = nextTarget;
+          setTargetText(nextTarget);
+        }
+        return;
+      }
+
+      if (curTypedWord.length >= curTargetWord.length + MAX_EXTRA_CHARS) {
+        return;
+      }
+
       if (startTimeRef.current === null) {
         startTimeRef.current = now;
         setStartTime(now);
         setNowMs(now);
       }
 
-      const expectedChar = curTarget[curTyped.length];
-      const isCorrect = char === expectedChar;
+      const expectedChar = curTargetWord[curTypedWord.length];
+      const isCorrect = expectedChar !== undefined && char === expectedChar;
       const nextTyped = curTyped + char;
       typedRef.current = nextTyped;
 
@@ -960,7 +1168,7 @@ export default function TypingTerminal() {
               detail: {
                 pulseCode: code,
                 isError: true,
-                lastKey: char === " " ? "SPC" : char,
+                lastKey: char,
               },
             }),
           );
@@ -969,38 +1177,27 @@ export default function TypingTerminal() {
         setStreak((prev) => prev + 1);
       }
 
-      // In time mode, append more words when getting within 100 chars of the end
-      if (mode === "time" && curTarget.length - nextTyped.length < 100) {
-        const moreWords = generateWordStream(
-          35,
-          vocab,
-          usePunctuation,
-          useNumbers,
-        );
-        setTargetText((prev) => `${prev} ${moreWords}`);
-        return;
-      }
-
-      // Check completion for words/quote modes
-      if (nextTyped.length === curTarget.length) {
+      if (
+        mode !== "time" &&
+        wordIdx === tWords.length - 1 &&
+        curTypedWord + char === curTargetWord
+      ) {
+        endTimeRef.current = now;
         setEndTime(now);
         setNowMs(now);
         const totalSec = Math.max(0.5, (now - effectiveStart) / 1000);
-        let finalOk = 0;
-        for (let i = 0; i < nextTyped.length; i++) {
-          if (nextTyped[i] === curTarget[i]) finalOk++;
-        }
+        const finalOk = countCorrectCharsWordAligned(nextTyped, curTarget);
         const finalWpm = Math.round(finalOk / 5 / (totalSec / 60));
         setWpmHistory((prev) => [...prev.slice(-29), finalWpm]);
         setBestWpm((prev) => Math.max(prev, finalWpm));
       }
     },
-    [endTime, mode, vocab, usePunctuation, useNumbers],
+    [mode, vocab, usePunctuation, useNumbers],
   );
 
   const handleBackspace = useCallback(
     (ctrlKey: boolean) => {
-      if (endTime !== null) return;
+      if (endTimeRef.current !== null) return;
       const curTyped = typedRef.current;
       if (curTyped.length === 0) return;
 
@@ -1015,17 +1212,88 @@ export default function TypingTerminal() {
       typedRef.current = nextTyped;
       setTyped(nextTyped);
     },
-    [endTime],
+    [],
   );
+
+  const handleHiddenInputValue = useCallback(
+    (rawValue: string) => {
+      if (endTimeRef.current !== null) {
+        if (hiddenInputRef.current) {
+          hiddenInputRef.current.value = typedRef.current;
+        }
+        return;
+      }
+
+      const next = rawValue
+        .replace(/\u00A0/g, " ")
+        .replace(/[“”]/g, '"')
+        .replace(/[‘’]/g, "'")
+        .replace(/[\r\n]/g, "");
+
+      const prev = typedRef.current;
+      if (next === prev) return;
+
+      let commonPrefix = 0;
+      const minLen = Math.min(prev.length, next.length);
+      while (commonPrefix < minLen && prev[commonPrefix] === next[commonPrefix]) {
+        commonPrefix++;
+      }
+
+      if (commonPrefix < prev.length) {
+        const truncated = prev.slice(0, commonPrefix);
+        typedRef.current = truncated;
+        setTyped(truncated);
+      }
+
+      const appended = next.slice(commonPrefix);
+      for (const ch of appended) {
+        if (endTimeRef.current !== null) {
+          break;
+        }
+        handleCharacterInput(ch);
+      }
+
+      if (
+        !isComposingRef.current &&
+        hiddenInputRef.current &&
+        hiddenInputRef.current.value !== typedRef.current
+      ) {
+        hiddenInputRef.current.value = typedRef.current;
+      }
+    },
+    [handleCharacterInput],
+  );
+
+  useEffect(() => {
+    if (isFinished) {
+      hiddenInputRef.current?.blur();
+    }
+  }, [isFinished]);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const handleResize = () => {
+      if (document.activeElement === hiddenInputRef.current) {
+        typingArenaRef.current?.scrollIntoView({
+          behavior: "smooth",
+          block: "nearest",
+        });
+      }
+    };
+    vv.addEventListener("resize", handleResize);
+    return () => vv.removeEventListener("resize", handleResize);
+  }, []);
 
   // Stable ref for keydown handler so listener is attached only ONCE on mount
   const keyDownHandlerRef = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => {
     keyDownHandlerRef.current = (e: KeyboardEvent) => {
       const activeEl = document.activeElement;
+      const isHiddenInput = activeEl === hiddenInputRef.current;
       const isOtherInput =
         activeEl &&
-        activeEl !== hiddenInputRef.current &&
+        !isHiddenInput &&
         (activeEl.tagName === "INPUT" ||
           activeEl.tagName === "TEXTAREA" ||
           (activeEl as HTMLElement).isContentEditable);
@@ -1054,9 +1322,14 @@ export default function TypingTerminal() {
         if (e.key === "Backspace" && (e.ctrlKey || e.altKey)) {
           e.preventDefault();
           handleBackspace(true);
+          if (hiddenInputRef.current) {
+            hiddenInputRef.current.value = typedRef.current;
+          }
         }
         return;
       }
+
+      if (isHiddenInput) return;
 
       if (e.key === "Backspace") {
         e.preventDefault();
@@ -1078,23 +1351,36 @@ export default function TypingTerminal() {
   }, []);
 
   // Word progress count
-  const wordsTypedCount = useMemo(() => {
-    if (typed.length === 0) return 0;
-    let spaces = 0;
-    for (let i = 0; i < typed.length; i++) {
-      if (targetText[i] === " ") spaces++;
-    }
-    return spaces;
-  }, [typed, targetText]);
+  const wordsTypedCount = isFinished
+    ? targetWords.length
+    : Math.min(targetWords.length, Math.max(0, typedWords.length - 1));
 
-  const totalWordsCount = wordTokens.length;
+  const totalWordsCount = targetWords.length;
 
   const progressPct =
     mode === "time"
       ? startTime !== null
         ? Math.min(100, Math.round((elapsedSec / timeLimit) * 100))
         : 0
-      : Math.min(100, Math.round((typed.length / targetText.length) * 100));
+      : isFinished
+        ? 100
+        : targetWords.length > 0
+          ? Math.min(
+              100,
+              Math.round(
+                ((Math.min(currentWordIndex, targetWords.length) +
+                  (currentTargetWord
+                    ? Math.min(
+                        1,
+                        currentTypedWord.length /
+                          Math.max(1, currentTargetWord.length),
+                      )
+                    : 0)) /
+                  targetWords.length) *
+                  100,
+              ),
+            )
+          : 0;
 
   const maxHistWpm = Math.max(60, ...wpmHistory, netWpm);
 
@@ -1102,31 +1388,28 @@ export default function TypingTerminal() {
     <div
       className="flex flex-col h-full justify-between select-none"
       style={{ fontFamily: "var(--mono)" }}
+      onPointerDown={(e) => {
+        lastPointerTypeRef.current = e.pointerType;
+      }}
       onClick={() => {
         setIsFocused(true);
-        if (
-          typeof window !== "undefined" &&
-          window.matchMedia("(pointer: coarse)").matches
-        ) {
-          hiddenInputRef.current?.focus();
+        const isTouch =
+          lastPointerTypeRef.current === "touch" ||
+          lastPointerTypeRef.current === "pen" ||
+          (typeof window !== "undefined" &&
+            window.matchMedia("(pointer: coarse)").matches);
+        if (!isFinished && isTouch && hiddenInputRef.current) {
+          if (hiddenInputRef.current.value !== typedRef.current) {
+            hiddenInputRef.current.value = typedRef.current;
+          }
+          try {
+            const len = hiddenInputRef.current.value.length;
+            hiddenInputRef.current.setSelectionRange(len, len);
+          } catch {}
+          hiddenInputRef.current.focus({ preventScroll: true });
         }
       }}
     >
-      {/* Hidden input only focused on touch/coarse-pointer devices */}
-      <input
-        ref={hiddenInputRef}
-        type="text"
-        value=""
-        aria-label="Terminal typing test input"
-        onFocus={() => setIsFocused(true)}
-        onChange={(e) => {
-          const val = e.target.value;
-          if (val.length > 0) {
-            handleCharacterInput(val[val.length - 1]);
-          }
-        }}
-        className="sr-only"
-      />
 
       {/* ── Top Section: Monkeytype Config Bar & Live Telemetry ───────── */}
       <div className="flex flex-col gap-[8px]">
@@ -1461,6 +1744,7 @@ export default function TypingTerminal() {
 
       {/* ── Middle Section: Scrolling Word Stream or Post-Test Report ─── */}
       <div
+        ref={typingArenaRef}
         className="my-[8px] flex-1 flex flex-col justify-between border relative overflow-hidden p-[14px]"
         style={{
           background: "var(--bg)",
@@ -1481,6 +1765,40 @@ export default function TypingTerminal() {
           />
         </div>
 
+        {/* Uncontrolled input anchored inside the typing arena for mobile/IME */}
+        <input
+          ref={hiddenInputRef}
+          type="text"
+          inputMode="text"
+          enterKeyHint="done"
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          tabIndex={-1}
+          aria-label="Terminal typing test input"
+          onFocus={(e) => {
+            setIsFocused(true);
+            if (e.currentTarget.value !== typedRef.current) {
+              e.currentTarget.value = typedRef.current;
+            }
+            try {
+              const len = e.currentTarget.value.length;
+              e.currentTarget.setSelectionRange(len, len);
+            } catch {}
+          }}
+          onBlur={() => setIsFocused(false)}
+          onCompositionStart={() => {
+            isComposingRef.current = true;
+          }}
+          onCompositionEnd={(e) => {
+            isComposingRef.current = false;
+            handleHiddenInputValue(e.currentTarget.value);
+          }}
+          onChange={(e) => handleHiddenInputValue(e.currentTarget.value)}
+          className="absolute top-[14px] left-[14px] w-[2px] h-[28px] opacity-0 pointer-events-none select-text text-[16px] leading-[28px] bg-transparent text-transparent caret-transparent border-0 outline-none p-0 m-0"
+        />
+
         <AnimatePresence mode="wait" initial={false}>
           {!isFinished ? (
             <motion.div
@@ -1494,7 +1812,7 @@ export default function TypingTerminal() {
               {/* Multi-line auto-scrolling word viewport with smooth crossfade on prompt change */}
               <div
                 ref={wordsContainerRef}
-                className="relative overflow-hidden max-h-[112px] my-auto pr-[4px]"
+                className="relative overflow-hidden min-h-[84px] max-h-[112px] my-auto pr-[4px]"
               >
                 <AnimatePresence mode="wait" initial={false}>
                   <motion.div
@@ -1505,26 +1823,26 @@ export default function TypingTerminal() {
                     transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
                     className="text-[15px] leading-[28px] tracking-[0.4px] break-words"
                   >
-                    {wordTokens.map((token) => {
-                      const isFullyUntyped = typed.length < token.start;
-                      const hasCursor =
-                        typed.length >= token.start && typed.length < token.end;
-                      const cursorOffset = hasCursor
-                        ? typed.length - token.start
-                        : -1;
-                      const typedSlice = isFullyUntyped
-                        ? ""
-                        : typed.slice(token.start, token.end);
+                    {targetWords.map((word, idx) => {
+                      const status =
+                        idx < currentWordIndex
+                          ? "committed"
+                          : idx === currentWordIndex
+                            ? "active"
+                            : "untyped";
+                      const typedWord =
+                        idx <= currentWordIndex ? (typedWords[idx] ?? "") : "";
 
                       return (
                         <WordToken
-                          key={token.start}
-                          wordWithSpace={token.text}
-                          startIndex={token.start}
-                          typedSlice={typedSlice}
-                          cursorOffset={cursorOffset}
-                          isFullyUntyped={isFullyUntyped}
-                          cursorRef={hasCursor ? activeCursorRef : undefined}
+                          key={idx}
+                          word={word}
+                          hasTrailingSpace={idx < targetWords.length - 1}
+                          typedWord={typedWord}
+                          status={status}
+                          cursorRef={
+                            status === "active" ? activeCursorRef : undefined
+                          }
                         />
                       );
                     })}
@@ -1563,7 +1881,7 @@ export default function TypingTerminal() {
                     ? "streaming to ~/KEYBOARD"
                     : isFocused
                       ? "start typing anywhere..."
-                      : "click to focus"}
+                      : "tap / click to focus"}
                 </span>
               </div>
             </motion.div>

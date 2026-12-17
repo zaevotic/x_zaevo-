@@ -214,8 +214,8 @@ export default function LeaderboardPanel({
       >
         {/* Auth / Operator Personal Rank Strip */}
         <div
-          className={`border flex items-center justify-between gap-[8px] overflow-hidden ${
-            compact ? "px-[8px] py-[4px]" : "px-[10px] py-[7px]"
+          className={`shrink-0 border flex items-center justify-between gap-[8px] overflow-hidden ${
+            compact ? "px-[8px] py-[5px]" : "px-[10px] py-[7px]"
           }`}
           style={{
             background: "var(--bg2)",
@@ -298,7 +298,7 @@ export default function LeaderboardPanel({
                   <SignInButton mode="modal" fallbackRedirectUrl={fallbackRedirectUrl}>
                     <button
                       type="button"
-                      className="px-[7px] py-[2px] text-[10px] border cursor-pointer transition-colors hover:border-[var(--red-dim)] hover:text-[var(--red-ember)] shrink-0"
+                      className="px-[7px] py-[2px] text-[10px] leading-[1.2] border cursor-pointer transition-colors hover:border-[var(--red-dim)] hover:text-[var(--red-ember)] shrink-0"
                       style={{
                         color: "var(--red)",
                         borderColor: "var(--border2)",
@@ -316,7 +316,7 @@ export default function LeaderboardPanel({
 
         {/* Competitive Mode & Sub-category Selector (Time, Word, Quote - 3 sub-modes each) */}
         <div
-          className="flex items-center justify-between px-[2px] pb-[4px] border-b text-[9px] uppercase tracking-[0.5px]"
+          className="shrink-0 flex items-center justify-between px-[2px] pb-[4px] border-b text-[9px] uppercase tracking-[0.5px]"
           style={{ borderColor: "var(--border)" }}
         >
           {/* Main 3 Categories */}
@@ -385,7 +385,7 @@ export default function LeaderboardPanel({
 
         {/* Column Header */}
         <div
-          className="grid grid-cols-[34px_1fr_48px_58px] items-center px-[6px] pb-[3px] border-b text-[9px] uppercase tracking-[0.8px]"
+          className="shrink-0 grid grid-cols-[34px_1fr_48px_58px] items-center px-[6px] pb-[3px] border-b text-[9px] uppercase tracking-[0.8px]"
           style={{ color: "var(--text3)", borderColor: "var(--border)" }}
         >
           <span>rnk</span>
@@ -396,8 +396,8 @@ export default function LeaderboardPanel({
 
         {/* Ranked Rows Container with Wheel Pagination */}
         <div
-          className="flex-1 overflow-hidden flex flex-col justify-start min-h-0 relative select-none"
-          style={{ minHeight: `${listHeight}px` }}
+          className="flex-1 overflow-y-auto flex flex-col justify-start min-h-0 relative select-none"
+          style={compact ? undefined : { minHeight: `${listHeight}px` }}
           onWheel={(e) => {
             if (!canScroll || wheelCooldown.current) return;
             if (Math.abs(e.deltaY) < 10) return;
@@ -412,7 +412,7 @@ export default function LeaderboardPanel({
           {loading && entries.length === 0 ? (
             <div
               className="flex flex-col divide-y divide-[var(--border)]"
-              style={{ minHeight: `${listHeight}px` }}
+              style={compact ? undefined : { minHeight: `${listHeight}px` }}
             >
               {[...Array(visibleRows)].map((_, i) => (
                 <div
@@ -442,7 +442,7 @@ export default function LeaderboardPanel({
               style={{
                 borderColor: "var(--border2)",
                 background: "var(--bg)",
-                minHeight: `${listHeight}px`,
+                ...(compact ? {} : { minHeight: `${listHeight}px` }),
               }}
             >
               <Trophy size={compact ? 13 : 16} style={{ color: "var(--text3)" }} />
@@ -589,7 +589,7 @@ export default function LeaderboardPanel({
         {/* Footer info strip */}
         {!hideFooter && (
           <div
-            className="flex items-center justify-between pt-[4px] border-t text-[10px]"
+            className="shrink-0 flex items-center justify-between pt-[4px] border-t text-[10px]"
             style={{ color: "var(--text3)", borderColor: "var(--border)" }}
           >
             <span>wheel or click to scroll</span>

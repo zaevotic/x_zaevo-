@@ -1,6 +1,29 @@
 export const LEADERBOARD_CATEGORIES = ["time", "word", "quote"] as const;
 export type MainCategory = (typeof LEADERBOARD_CATEGORIES)[number];
 
+export const LEADERBOARD_DEVICES = ["desktop", "mobile"] as const;
+export type LeaderboardDevice = (typeof LEADERBOARD_DEVICES)[number];
+
+const MOBILE_UA_RE =
+  /Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i;
+
+export function isMobileUserAgent(ua: string | null | undefined): boolean {
+  return Boolean(ua && MOBILE_UA_RE.test(ua));
+}
+
+export function detectClientDevice(): LeaderboardDevice {
+  if (typeof window === "undefined") return "desktop";
+  if (window.matchMedia("(pointer: coarse)").matches) return "mobile";
+  if (
+    window.matchMedia("(hover: none)").matches &&
+    navigator.maxTouchPoints > 0
+  ) {
+    return "mobile";
+  }
+  if (isMobileUserAgent(navigator.userAgent)) return "mobile";
+  return "desktop";
+}
+
 export type TimeSub = "15s" | "30s" | "60s";
 export type WordSub = "10w" | "25w" | "50w";
 export type QuoteSub = "short" | "medium" | "long";

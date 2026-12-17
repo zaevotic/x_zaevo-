@@ -18,6 +18,7 @@ export const leaderboard = sqliteTable("leaderboard", {
   consistency: integer("consistency").notNull(),
   mode: text("mode").notNull(),
   chars: text("chars").notNull(),
+  device: text("device").notNull().default("desktop"),
   createdAt: text("created_at").notNull(),
 });
 

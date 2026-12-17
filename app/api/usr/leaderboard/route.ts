@@ -3,7 +3,11 @@ import { currentUser } from "@clerk/nextjs/server";
 import { db } from "@/lib/db";
 import { leaderboard } from "@/lib/schema";
 import { desc, eq, sql } from "drizzle-orm";
-import { parseLeaderboardMode } from "@/lib/leaderboard";
+import {
+  isMobileUserAgent,
+  parseLeaderboardMode,
+  type LeaderboardDevice,
+} from "@/lib/leaderboard";
 
 let isLeaderboardTableReady = false;
 
@@ -22,9 +26,17 @@ async function ensureLeaderboardTable() {
         consistency INTEGER NOT NULL,
         mode TEXT NOT NULL,
         chars TEXT NOT NULL,
+        device TEXT NOT NULL DEFAULT 'desktop',
         created_at TEXT NOT NULL
       )
     `);
+    try {
+      await db.run(sql`
+        ALTER TABLE leaderboard ADD COLUMN device TEXT NOT NULL DEFAULT 'desktop'
+      `);
+    } catch {
+      // Column already exists
+    }
     isLeaderboardTableReady = true;
   } catch (err) {
     console.error("[Leaderboard] Table check failed:", err);
@@ -42,6 +54,7 @@ async function getRankedEntries() {
     );
   return rows.map((row, idx) => ({
     ...row,
+    device: (row.device === "mobile" ? "mobile" : "desktop") as LeaderboardDevice,
     rank: idx + 1,
   }));
 }
@@ -79,6 +92,12 @@ export async function POST(req: NextRequest) {
     );
     const mode = String(body.mode ?? "time 30s · english").slice(0, 64);
     const chars = String(body.chars ?? "0/0").slice(0, 32);
+    const device: LeaderboardDevice =
+      body.device === "mobile" ||
+      req.headers.get("sec-ch-ua-mobile") === "?1" ||
+      isMobileUserAgent(req.headers.get("user-agent"))
+        ? "mobile"
+        : "desktop";
 
     if (wpm <= 0 || wpm > 350) {
       return NextResponse.json(
@@ -105,12 +124,14 @@ export async function POST(req: NextRequest) {
       .from(leaderboard)
       .where(eq(leaderboard.userId, user.id));
 
-    // Find personal best in this exact category and subcategory
+    // Find personal best in this exact category, subcategory, and device
     const existing = userRecords.find((r) => {
       const p = parseLeaderboardMode(r.mode);
+      const rDevice = r.device === "mobile" ? "mobile" : "desktop";
       return (
         p.category === parsedTarget.category &&
-        p.subCategory === parsedTarget.subCategory
+        p.subCategory === parsedTarget.subCategory &&
+        rDevice === device
       );
     });
 
@@ -128,6 +149,7 @@ export async function POST(req: NextRequest) {
         consistency,
         mode,
         chars,
+        device,
         createdAt: nowIso,
       });
     } else if (
@@ -146,6 +168,7 @@ export async function POST(req: NextRequest) {
           consistency,
           mode,
           chars,
+          device,
           createdAt: nowIso,
         })
         .where(eq(leaderboard.id, existing.id));
@@ -160,12 +183,13 @@ export async function POST(req: NextRequest) {
     }
 
     const entries = await getRankedEntries();
-    // Rank specifically within this subcategory
+    // Rank specifically within this subcategory and device
     const subEntries = entries.filter((e) => {
       const p = parseLeaderboardMode(e.mode);
       return (
         p.category === parsedTarget.category &&
-        p.subCategory === parsedTarget.subCategory
+        p.subCategory === parsedTarget.subCategory &&
+        e.device === device
       );
     });
     const userEntryIdx = subEntries.findIndex((e) => e.userId === user.id);

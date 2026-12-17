@@ -776,7 +776,7 @@ export default function AdminWorkspacePage() {
                         className="truncate text-[9px]"
                         style={{ color: "var(--text3)" }}
                       >
-                        {r.mode} · raw {r.rawWpm}
+                        {r.mode} · raw {r.rawWpm} · {r.device ?? "desktop"}
                       </div>
                     </div>
                     <span

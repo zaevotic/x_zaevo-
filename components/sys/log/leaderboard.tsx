@@ -4,13 +4,16 @@ import React, { useEffect, useState, useCallback, useRef, useMemo } from "react"
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import { SignInButton, useUser } from "@clerk/nextjs";
-import { Trophy, RefreshCw, ChevronUp, ChevronDown } from "lucide-react";
+import { Trophy, RefreshCw, ChevronUp, ChevronDown, Monitor, Smartphone } from "lucide-react";
 import Panel, { PanelHead, PanelBody, Dagger } from "@/components/ui/Panel";
 import {
   LEADERBOARD_CATEGORIES,
+  LEADERBOARD_DEVICES,
   SUB_CATEGORIES,
   DEFAULT_SUB,
+  detectClientDevice,
   parseLeaderboardMode,
+  type LeaderboardDevice,
   type MainCategory,
   type SubCategory,
 } from "@/lib/leaderboard";
@@ -27,6 +30,7 @@ export interface LeaderboardEntry {
   consistency: number;
   mode: string;
   chars: string;
+  device?: LeaderboardDevice;
   createdAt: string;
 }
 
@@ -57,6 +61,7 @@ export default function LeaderboardPanel({
   const [offset, setOffset] = useState(0);
   const [mainCategory, setMainCategory] = useState<MainCategory>("time");
   const [subCategory, setSubCategory] = useState<SubCategory>("30s");
+  const [deviceFilter, setDeviceFilter] = useState<LeaderboardDevice>("desktop");
   const wheelCooldown = useRef(false);
   const hasLoadedOnce = useRef(Boolean(cachedLeaderboardEntries));
 
@@ -87,6 +92,9 @@ export default function LeaderboardPanel({
 
   useEffect(() => {
     const id = setTimeout(() => {
+      if (detectClientDevice() === "mobile") {
+        setDeviceFilter("mobile");
+      }
       fetchLeaderboard();
     }, 0);
     return () => clearTimeout(id);
@@ -101,13 +109,19 @@ export default function LeaderboardPanel({
     return () => window.removeEventListener("leaderboard-updated", handleUpdate);
   }, [fetchLeaderboard]);
 
-  // Divided competitively into Time, Word, Quote with 3 sub-modes each
+  // Divided competitively into Time, Word, Quote with 3 sub-modes each, segmented by device
   const filteredEntries = useMemo(() => {
     const list: (LeaderboardEntry & { subLabel: string })[] = [];
     for (const e of entries) {
       const p = parseLeaderboardMode(e.mode);
-      if (p.category === mainCategory && p.subCategory === subCategory) {
-        list.push({ ...e, subLabel: p.label });
+      const entryDevice: LeaderboardDevice =
+        e.device === "mobile" ? "mobile" : "desktop";
+      if (
+        p.category === mainCategory &&
+        p.subCategory === subCategory &&
+        entryDevice === deviceFilter
+      ) {
+        list.push({ ...e, device: entryDevice, subLabel: p.label });
       }
     }
     // Highest WPM first, breaking ties with accuracy then consistency
@@ -117,12 +131,12 @@ export default function LeaderboardPanel({
         b.accuracy - a.accuracy ||
         b.consistency - a.consistency,
     );
-    // Dynamically assign ranks within this exact mode/subcategory
+    // Dynamically assign ranks within this exact mode/subcategory/device
     return list.map((item, idx) => ({
       ...item,
       rank: idx + 1,
     }));
-  }, [entries, mainCategory, subCategory]);
+  }, [entries, mainCategory, subCategory, deviceFilter]);
 
   const myEntry = user
     ? filteredEntries.find((e) => e.userId === user.id)
@@ -146,8 +160,8 @@ export default function LeaderboardPanel({
           <div className="flex items-center gap-[6px]">
             <span>
               {loading && entries.length === 0
-                ? `syncing… · ${mainCategory}:${subCategory}`
-                : `${filteredEntries.length} ranked · ${mainCategory}:${subCategory}`}
+                ? `syncing… · ${mainCategory}:${subCategory} · ${deviceFilter === "mobile" ? "mob" : "pc"}`
+                : `${filteredEntries.length} ranked · ${mainCategory}:${subCategory} · ${deviceFilter === "mobile" ? "mob" : "pc"}`}
             </span>
             <button
               type="button"
@@ -224,7 +238,7 @@ export default function LeaderboardPanel({
         >
           <AnimatePresence mode="wait" initial={false}>
             <motion.div
-              key={subCategory + (myEntry ? `ranked-${myEntry.rank}` : "unranked") + (isSignedIn ? "auth" : "anon")}
+              key={deviceFilter + "-" + subCategory + (myEntry ? `ranked-${myEntry.rank}` : "unranked") + (isSignedIn ? "auth" : "anon")}
               initial={{ opacity: 0, y: 3 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -3 }}
@@ -272,7 +286,7 @@ export default function LeaderboardPanel({
                 ) : (
                   <div className="flex items-center justify-between w-full text-[10px]">
                     <span className="truncate" style={{ color: "var(--text2)" }}>
-                      @{user.username || user.firstName || "operator"} · unranked in {mainCategory}:{subCategory}
+                      @{user.username || user.firstName || "operator"} · unranked in {mainCategory}:{subCategory} ({deviceFilter})
                     </span>
                     {hideFooter ? (
                       <span className="text-[9px]" style={{ color: "var(--amber)" }}>
@@ -314,9 +328,9 @@ export default function LeaderboardPanel({
           </AnimatePresence>
         </div>
 
-        {/* Competitive Mode & Sub-category Selector (Time, Word, Quote - 3 sub-modes each) */}
+        {/* Competitive Mode, Device & Sub-category Selector */}
         <div
-          className="shrink-0 flex items-center justify-between px-[2px] pb-[4px] border-b text-[9px] uppercase tracking-[0.5px]"
+          className="shrink-0 flex flex-wrap items-center justify-between gap-x-[6px] gap-y-[4px] px-[2px] pb-[4px] border-b text-[9px] uppercase tracking-[0.5px]"
           style={{ borderColor: "var(--border)" }}
         >
           {/* Main 3 Categories */}
@@ -346,40 +360,74 @@ export default function LeaderboardPanel({
             })}
           </div>
 
-          {/* Sub 3 Categories */}
-          <div className="flex items-center gap-[2px]">
-            <AnimatePresence mode="wait" initial={false}>
-              <motion.div
-                key={mainCategory}
-                initial={{ opacity: 0, x: 4 }}
-                animate={{ opacity: 1, x: 0 }}
-                exit={{ opacity: 0, x: -4 }}
-                transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
-                className="flex items-center gap-[2px]"
-              >
-                {SUB_CATEGORIES[mainCategory].map((sub) => {
-                  const active = subCategory === sub.id;
-                  return (
-                    <button
-                      key={sub.id}
-                      type="button"
-                      onClick={() => {
-                        setSubCategory(sub.id);
-                        setOffset(0);
-                      }}
-                      className="px-[5px] py-[1px] border text-[8px] transition-all duration-150 cursor-pointer select-none"
-                      style={{
-                        borderColor: active ? "var(--amber-dim)" : "var(--border2)",
-                        background: active ? "var(--amber-warm-dim)" : "transparent",
-                        color: active ? "var(--amber)" : "var(--text3)",
-                      }}
-                    >
-                      {sub.label}
-                    </button>
-                  );
-                })}
-              </motion.div>
-            </AnimatePresence>
+          {/* Device Filter + Sub 3 Categories */}
+          <div className="flex items-center gap-[4px] ml-auto">
+            <div className="flex items-center gap-[2px]">
+              {LEADERBOARD_DEVICES.map((dev) => {
+                const active = deviceFilter === dev;
+                return (
+                  <button
+                    key={dev}
+                    type="button"
+                    onClick={() => {
+                      setDeviceFilter(dev);
+                      setOffset(0);
+                    }}
+                    className="inline-flex items-center gap-[3px] px-[5px] py-[1px] border text-[8px] transition-all duration-150 cursor-pointer select-none"
+                    style={{
+                      borderColor: active ? "var(--red)" : "var(--border2)",
+                      background: active ? "var(--red-mute)" : "transparent",
+                      color: active ? "var(--red-ember)" : "var(--text3)",
+                    }}
+                    title={`Show ${dev} leaderboard`}
+                  >
+                    {dev === "mobile" ? (
+                      <Smartphone size={9} />
+                    ) : (
+                      <Monitor size={9} />
+                    )}
+                    <span>{dev}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <span style={{ color: "var(--border2)" }}>│</span>
+
+            <div className="flex items-center gap-[2px]">
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.div
+                  key={mainCategory}
+                  initial={{ opacity: 0, x: 4 }}
+                  animate={{ opacity: 1, x: 0 }}
+                  exit={{ opacity: 0, x: -4 }}
+                  transition={{ duration: 0.14, ease: [0.16, 1, 0.3, 1] }}
+                  className="flex items-center gap-[2px]"
+                >
+                  {SUB_CATEGORIES[mainCategory].map((sub) => {
+                    const active = subCategory === sub.id;
+                    return (
+                      <button
+                        key={sub.id}
+                        type="button"
+                        onClick={() => {
+                          setSubCategory(sub.id);
+                          setOffset(0);
+                        }}
+                        className="px-[5px] py-[1px] border text-[8px] transition-all duration-150 cursor-pointer select-none"
+                        style={{
+                          borderColor: active ? "var(--amber-dim)" : "var(--border2)",
+                          background: active ? "var(--amber-warm-dim)" : "transparent",
+                          color: active ? "var(--amber)" : "var(--text3)",
+                        }}
+                      >
+                        {sub.label}
+                      </button>
+                    );
+                  })}
+                </motion.div>
+              </AnimatePresence>
+            </div>
           </div>
         </div>
 
@@ -447,7 +495,7 @@ export default function LeaderboardPanel({
             >
               <Trophy size={compact ? 13 : 16} style={{ color: "var(--text3)" }} />
               <p className="text-[11px]" style={{ color: "var(--text2)" }}>
-                No records in {mainCategory} · {subCategory}
+                No {deviceFilter} records in {mainCategory} · {subCategory}
               </p>
               <p className="text-[9px]" style={{ color: "var(--text3)" }}>
                 Complete a test {hideFooter ? "below" : "in 3:term"} to rank
@@ -545,6 +593,19 @@ export default function LeaderboardPanel({
                         >
                           {entry.subLabel || subCategory}
                         </span>
+                        {entry.device === "mobile" && (
+                          <span
+                            className="text-[8px] px-[4px] py-[0px] border tracking-[0.2px] select-none shrink-0"
+                            style={{
+                              color: "var(--amber)",
+                              borderColor: "var(--amber-dim)",
+                              background: "var(--amber-warm-dim)",
+                              fontFamily: "var(--mono)",
+                            }}
+                          >
+                            mobile
+                          </span>
+                        )}
                       </div>
                     </div>
 

@@ -2,9 +2,14 @@
 
 import React, { useState, useEffect, useRef, useCallback, useMemo, memo } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { RotateCcw, Shuffle, Zap, CheckCircle2, Terminal, Trophy } from "lucide-react";
+import { RotateCcw, Shuffle, Zap, CheckCircle2, Terminal, Trophy, Monitor, Smartphone } from "lucide-react";
 import { SignInButton, useUser } from "@clerk/nextjs";
 import type { LeaderboardEntry } from "@/components/sys/log/leaderboard";
+import {
+  detectClientDevice,
+  parseLeaderboardMode,
+  type LeaderboardDevice,
+} from "@/lib/leaderboard";
 
 // ── TermLine ──────────────────────────────────────────────────────────────────
 interface TermLineProps {
@@ -526,6 +531,7 @@ interface PendingLeaderboardAttempt {
   consistency: number;
   mode: string;
   chars: string;
+  device: LeaderboardDevice;
   timestamp: number;
 }
 
@@ -554,6 +560,7 @@ export default function TypingTerminal() {
   const [bestWpm, setBestWpm] = useState(0);
   const [isFocused, setIsFocused] = useState(true);
   const [testSession, setTestSession] = useState(0);
+  const [attemptDevice, setAttemptDevice] = useState<LeaderboardDevice>("desktop");
   const { isLoaded: authLoaded, isSignedIn, user } = useUser();
   const [topRanks, setTopRanks] = useState<LeaderboardEntry[]>([]);
   const [rankFeedback, setRankFeedback] = useState<{
@@ -577,12 +584,24 @@ export default function TypingTerminal() {
   const errorKeystrokesRef = useRef(errorKeystrokes);
   const isComposingRef = useRef(false);
   const lastPointerTypeRef = useRef<string>("");
+  const usedTouchInputRef = useRef(false);
+
+  const resolveAttemptDevice = useCallback((): LeaderboardDevice => {
+    return usedTouchInputRef.current || detectClientDevice() === "mobile"
+      ? "mobile"
+      : "desktop";
+  }, []);
 
   useEffect(() => {
     isComposingRef.current = false;
+    usedTouchInputRef.current = false;
     if (hiddenInputRef.current) {
       hiddenInputRef.current.value = "";
     }
+    const id = setTimeout(() => {
+      setAttemptDevice(detectClientDevice());
+    }, 0);
+    return () => clearTimeout(id);
   }, [testSession]);
 
   useEffect(() => {
@@ -887,15 +906,19 @@ export default function TypingTerminal() {
   // Callback to submit attempt score to leaderboard
   const submitAttemptToLeaderboard = useCallback(
     (attemptData?: PendingLeaderboardAttempt) => {
-      const payload = attemptData ?? {
-        wpm: netWpm,
-        rawWpm,
-        accuracy,
-        consistency,
-        mode: quoteSource,
-        chars: `${correctChars}/${errorKeystrokes}`,
-        timestamp: Date.now(),
-      };
+      const resolvedDevice = attemptData?.device ?? resolveAttemptDevice();
+      const payload: PendingLeaderboardAttempt = attemptData
+        ? { ...attemptData, device: resolvedDevice }
+        : {
+            wpm: netWpm,
+            rawWpm,
+            accuracy,
+            consistency,
+            mode: quoteSource,
+            chars: `${correctChars}/${errorKeystrokes}`,
+            device: resolvedDevice,
+            timestamp: Date.now(),
+          };
 
       if (payload.wpm <= 0) return;
 
@@ -911,12 +934,25 @@ export default function TypingTerminal() {
           consistency: payload.consistency,
           mode: payload.mode,
           chars: payload.chars,
+          device: payload.device,
         }),
       })
         .then((res) => res.json())
         .then((data) => {
           if (Array.isArray(data?.entries)) {
-            setTopRanks(data.entries.slice(0, 3));
+            const targetParsed = parseLeaderboardMode(payload.mode);
+            const filtered = (data.entries as LeaderboardEntry[])
+              .filter((e) => {
+                const p = parseLeaderboardMode(e.mode);
+                const d = e.device === "mobile" ? "mobile" : "desktop";
+                return (
+                  p.category === targetParsed.category &&
+                  p.subCategory === targetParsed.subCategory &&
+                  d === payload.device
+                );
+              })
+              .map((e, idx) => ({ ...e, rank: idx + 1 }));
+            setTopRanks(filtered.slice(0, 3));
           }
           if (typeof data?.bestWpm === "number") {
             setBestWpm((prev) => Math.max(prev, data.bestWpm));
@@ -942,22 +978,36 @@ export default function TypingTerminal() {
           });
         });
     },
-    [netWpm, rawWpm, accuracy, consistency, quoteSource, correctChars, errorKeystrokes],
+    [netWpm, rawWpm, accuracy, consistency, quoteSource, correctChars, errorKeystrokes, resolveAttemptDevice],
   );
 
   // Fetch top leaderboard ranks on test completion (without auto-submitting)
   useEffect(() => {
     if (!isFinished || endTime === null) return;
 
+    const activeDevice = resolveAttemptDevice();
+    const targetParsed = parseLeaderboardMode(quoteSource);
+
     fetch("/api/usr/leaderboard")
       .then((res) => res.json())
       .then((data) => {
         if (Array.isArray(data?.entries)) {
-          setTopRanks(data.entries.slice(0, 3));
+          const filtered = (data.entries as LeaderboardEntry[])
+            .filter((e) => {
+              const p = parseLeaderboardMode(e.mode);
+              const d = e.device === "mobile" ? "mobile" : "desktop";
+              return (
+                p.category === targetParsed.category &&
+                p.subCategory === targetParsed.subCategory &&
+                d === activeDevice
+              );
+            })
+            .map((e, idx) => ({ ...e, rank: idx + 1 }));
+          setTopRanks(filtered.slice(0, 3));
         }
       })
       .catch(() => {});
-  }, [isFinished, endTime]);
+  }, [isFinished, endTime, quoteSource, resolveAttemptDevice]);
 
   // If user signed in after choosing to submit an attempt, automatically post it
   useEffect(() => {
@@ -1233,6 +1283,11 @@ export default function TypingTerminal() {
       const prev = typedRef.current;
       if (next === prev) return;
 
+      if (!usedTouchInputRef.current) {
+        usedTouchInputRef.current = true;
+        setAttemptDevice("mobile");
+      }
+
       let commonPrefix = 0;
       const minLen = Math.min(prev.length, next.length);
       while (commonPrefix < minLen && prev[commonPrefix] === next[commonPrefix]) {
@@ -1390,6 +1445,10 @@ export default function TypingTerminal() {
       style={{ fontFamily: "var(--mono)" }}
       onPointerDown={(e) => {
         lastPointerTypeRef.current = e.pointerType;
+        if (e.pointerType === "touch" || e.pointerType === "pen") {
+          usedTouchInputRef.current = true;
+          setAttemptDevice("mobile");
+        }
       }}
       onClick={() => {
         setIsFocused(true);
@@ -2010,6 +2069,29 @@ export default function TypingTerminal() {
                     >
                       leaderboard
                     </span>
+                    <span
+                      className="inline-flex items-center gap-[3px] px-[5px] py-[1px] text-[9px] uppercase border"
+                      style={
+                        attemptDevice === "mobile"
+                          ? {
+                              color: "var(--amber)",
+                              borderColor: "var(--amber-dim)",
+                              background: "var(--amber-warm-dim)",
+                            }
+                          : {
+                              color: "var(--text3)",
+                              borderColor: "var(--border2)",
+                              background: "var(--bg1)",
+                            }
+                      }
+                    >
+                      {attemptDevice === "mobile" ? (
+                        <Smartphone size={9} />
+                      ) : (
+                        <Monitor size={9} />
+                      )}
+                      {attemptDevice}
+                    </span>
                   </div>
 
                   {/* Dynamic Submission Options / Status Feedback */}
@@ -2070,6 +2152,7 @@ export default function TypingTerminal() {
                                 consistency,
                                 mode: quoteSource,
                                 chars: `${correctChars}/${errorKeystrokes}`,
+                                device: resolveAttemptDevice(),
                                 timestamp: Date.now(),
                               };
                               setPendingAttempt(attempt);
@@ -2124,7 +2207,7 @@ export default function TypingTerminal() {
                         className="flex items-center gap-[6px] flex-wrap"
                       >
                         <span className="text-[10px]" style={{ color: "var(--text3)" }}>
-                          submit attempt to leaderboard?
+                          submit to {attemptDevice} leaderboard?
                         </span>
 
                         {isSignedIn && user ? (
@@ -2152,6 +2235,7 @@ export default function TypingTerminal() {
                                   consistency,
                                   mode: quoteSource,
                                   chars: `${correctChars}/${errorKeystrokes}`,
+                                  device: resolveAttemptDevice(),
                                   timestamp: Date.now(),
                                 };
                                 setPendingAttempt(attempt);
